@@ -261,7 +261,17 @@ class MainViewModel : ViewModel() {
             val dateStr = dateFormat.format(Date(client.timestamp))
             val rimRange = client.selectedRim?.range ?: "N/A"
             val rimGroup = client.selectedRim?.group?.toString() ?: "N/A"
-            val fixedServicesStr = client.fixedServiceQuantities.filter { it.value > 0 }.map { "${it.key}: ${it.value}" }.joinToString(", ").ifEmpty { "N/A" }
+
+            // CAMBIO PRINCIPAL: Consolidar todas las reparaciones en una sola string
+            val fixedServicesStr = if (client.fixedServiceQuantities.any { it.value > 0 }) {
+                client.fixedServiceQuantities
+                    .filter { it.value > 0 }
+                    .map { "${it.key}: ${it.value}" }
+                    .joinToString("; ")
+            } else {
+                "N/A"
+            }
+
             val clientTotalCUP = client.totalUSD * _exchangeRate.value
 
             // Acumular totales básicos
@@ -280,48 +290,54 @@ class MainViewModel : ViewModel() {
                 }
             }
 
+            // IMPORTANTE: Mantener exactamente 14 columnas
             csvBuilder.appendLine(
                 listOf(
-                    escapeCSVField(client.billId),
-                    escapeCSVField(client.clientName.ifEmpty { "Sin Nombre" }),
-                    dateStr, rimRange, rimGroup,
-                    client.patioServiceWheels, client.mountServiceWheels, client.balanceDiagnosisWheels, client.grammage,
-                    escapeCSVField(fixedServicesStr),
-                    formatCurrencyForCSV(client.addedValueCUP),
-                    formatCurrencyForCSV(client.totalUSD),
-                    formatCurrencyForCSV(clientTotalCUP),
-                    formatCurrencyForCSV(_exchangeRate.value)
+                    escapeCSVField(client.billId),                    // 1
+                    escapeCSVField(client.clientName.ifEmpty { "Sin Nombre" }), // 2
+                    dateStr,                                          // 3
+                    rimRange,                                         // 4
+                    rimGroup,                                         // 5
+                    client.patioServiceWheels,                        // 6
+                    client.mountServiceWheels,                        // 7
+                    client.balanceDiagnosisWheels,                    // 8
+                    client.grammage,                                  // 9
+                    escapeCSVField(fixedServicesStr),                 // 10 - TODAS las reparaciones aquí
+                    formatCurrencyForCSV(client.addedValueCUP),       // 11
+                    formatCurrencyForCSV(client.totalUSD),            // 12
+                    formatCurrencyForCSV(clientTotalCUP),             // 13
+                    formatCurrencyForCSV(_exchangeRate.value)         // 14
                 ).joinToString(",")
             )
         }
 
         // Agregar línea de separación
-        csvBuilder.appendLine(",,,,,,,,,,,,,,,,")
+        csvBuilder.appendLine(",,,,,,,,,,,,,")
 
         // Crear string de totales de reparaciones
         val repairTotalsStr = if (repairTotals.isNotEmpty()) {
-            repairTotals.map { "${it.key}: ${it.value}" }.joinToString(", ")
+            repairTotals.map { "${it.key}: ${it.value}" }.joinToString("; ")
         } else {
             "0"
         }
 
-        // Agregar fila de totales
+        // Agregar fila de totales - EXACTAMENTE 14 columnas
         csvBuilder.appendLine(
             listOf(
-                "",  // ID Factura
-                "TOTALES",  // Cliente
-                "",  // Fecha
-                "",  // RIN
-                "",  // Grupo RIN
-                totalPatioService,  // Total Servicio de Patio
-                totalMountService,  // Total Desmonte/Monte
-                totalBalanceService,  // Total Balanceo
-                totalGrammage,  // Total Gramaje
-                escapeCSVField(repairTotalsStr),  // Total Reparaciones
-                formatCurrencyForCSV(totalAddedValueCUP),  // Total Valor Agregado CUP
-                formatCurrencyForCSV(totalUSD),  // Total USD
-                formatCurrencyForCSV(totalCUP),  // Total CUP
-                ""  // Tasa Cambio (no se suma porque es única)
+                "",                                    // 1 - ID Factura
+                "TOTALES",                            // 2 - Cliente
+                "",                                   // 3 - Fecha
+                "",                                   // 4 - RIN
+                "",                                   // 5 - Grupo RIN
+                totalPatioService,                    // 6 - Total Servicio de Patio
+                totalMountService,                    // 7 - Total Desmonte/Monte
+                totalBalanceService,                  // 8 - Total Balanceo
+                totalGrammage,                        // 9 - Total Gramaje
+                escapeCSVField(repairTotalsStr),      // 10 - Total Reparaciones
+                formatCurrencyForCSV(totalAddedValueCUP), // 11 - Total Valor Agregado CUP
+                formatCurrencyForCSV(totalUSD),       // 12 - Total USD
+                formatCurrencyForCSV(totalCUP),       // 13 - Total CUP
+                ""                                    // 14 - Tasa Cambio (vacío en totales)
             ).joinToString(",")
         )
 
