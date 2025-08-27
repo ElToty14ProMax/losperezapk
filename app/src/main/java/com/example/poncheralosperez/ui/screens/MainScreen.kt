@@ -1,11 +1,17 @@
 package com.example.poncheralosperez.ui.screens
 
 // Imports añadidos para las nuevas funcionalidades
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.webkit.WebView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-
+import com.example.poncheralosperez.R
 import androidx.compose.foundation.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -23,6 +29,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,11 +47,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.poncheralosperez.data.PriceRepository
+import com.example.poncheralosperez.ui.screens.getImageAsBase64
 import com.example.poncheralosperez.viewmodels.ClientJob
 import com.example.poncheralosperez.viewmodels.MainViewModel
 import com.example.poncheralosperez.viewmodels.ServiceType
+import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+import java.io.OutputStreamWriter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,6 +64,31 @@ fun MainScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel = vie
     val clients by mainViewModel.clients.collectAsState()
     val activeClientId by mainViewModel.activeClientId.collectAsState()
     val exchangeRate by mainViewModel.exchangeRate.collectAsState()
+
+    var showDeleteConfirmationDialog by remember { mutableStateOf(false) }
+    var clientPendingDeletionId by remember { mutableStateOf<String?>(null) }
+
+    var showHtmlSignatureBillDialog by remember { mutableStateOf(false) }
+    var htmlBillContent by remember { mutableStateOf("") }
+    var clientForHtmlSignatureBill by remember { mutableStateOf<ClientJob?>(null) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        uri?.let {
+            scope.launch {
+                try {
+                    val csvData = mainViewModel.generateClientRegistryCsv()
+                    writeCsvToFile(context, it, csvData)
+                } catch (e: Exception) {
+                    // Manejar error
+                }
+            }
+        }
+    }
 
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = Color.Black,
@@ -67,7 +106,6 @@ fun MainScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel = vie
             .background(MaterialTheme.colorScheme.background)
             .padding(16.dp),
     ) {
-        // Top Bar: Add Client Button and Exchange Rate
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -75,26 +113,40 @@ fun MainScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel = vie
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Button(
-                onClick = { mainViewModel.addClient() },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
-                modifier = Modifier.height(64.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Añadir Cliente")
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Añadir Cliente")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { mainViewModel.addClient() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
+                    modifier = Modifier.height(64.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Añadir Cliente")
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Añadir Cliente")
+                }
+
+                IconButton(
+                    onClick = {
+                        val timestamp = System.currentTimeMillis()
+                        createDocumentLauncher.launch("Resumen_$timestamp.csv")
+                    },
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.FileDownload,
+                        contentDescription = "Exportar CSV",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
 
             var rateInput by remember { mutableStateOf(TextFieldValue(exchangeRate.toString())) }
-            var isEditing by remember { mutableStateOf(false) }
 
             val focusManager = LocalFocusManager.current
             OutlinedTextField(
                 value = rateInput,
                 onValueChange = {
                     rateInput = it
-                    isEditing = true
-
                     val sanitizedText = it.text.replace(',', '.')
                     val newRateValue = sanitizedText.toDoubleOrNull()
                     if (newRateValue != null) {
@@ -103,39 +155,20 @@ fun MainScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel = vie
                         mainViewModel.setExchangeRate(0.0)
                     }
                 },
-                label = { Text("Tasa CUP x USD") },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number
-                ),
+                label = { Text("CUPxUSD") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
-                modifier = Modifier
-                    .width(150.dp)
+                modifier = Modifier.width(110.dp)
                     .onFocusChanged { focusState ->
-                        if (focusState.isFocused) {
-                            isEditing = true
-                            val currentText = rateInput.text
-                            if (currentText == "0" || currentText == "0.0") {
-                                rateInput = TextFieldValue("", selection = TextRange(0))
-                            }
-                        } else {
-                            isEditing = false
-                            if (rateInput.text.isEmpty()) {
-                                mainViewModel.setExchangeRate(0.0)
-                                rateInput = TextFieldValue("0")
-                            } else {
-                                val currentValue = rateInput.text.replace(',', '.').toDoubleOrNull() ?: 0.0
-                                if (currentValue != exchangeRate) {
-                                    rateInput = TextFieldValue(exchangeRate.toString())
-                                }
-                            }
+                        if (!focusState.isFocused && rateInput.text.isEmpty()) {
+                            mainViewModel.setExchangeRate(0.0)
+                            rateInput = TextFieldValue("0")
                         }
                     },
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 colors = textFieldColors
             )
         }
 
-        // Client Tabs
         if (clients.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier
@@ -148,21 +181,243 @@ fun MainScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel = vie
                         text = client.clientName.ifEmpty { "Cliente ${clients.indexOf(client) + 1}" },
                         isSelected = client.id == activeClientId,
                         onClick = { mainViewModel.setActiveClient(client.id) },
-                        onClose = { mainViewModel.removeClient(client.id) }
+                        onClose = {
+                            clientPendingDeletionId = client.id
+                            showDeleteConfirmationDialog = true
+                        }
                     )
                 }
             }
         }
 
-        // Client Content Area
         val activeClient = clients.find { it.id == activeClientId }
         if (activeClient != null) {
-            ClientCard(client = activeClient, viewModel = mainViewModel, exchangeRate = exchangeRate, textFieldColors = textFieldColors)
-        } else if (clients.isEmpty()) {
+            ClientCard(
+                client = activeClient,
+                viewModel = mainViewModel,
+                exchangeRate = exchangeRate,
+                textFieldColors = textFieldColors,
+                onShowHtmlBill = { clientJob: ClientJob ->
+                    clientForHtmlSignatureBill = clientJob
+                    htmlBillContent = mainViewModel.generateBillHtmlRepresentation(clientJob, exchangeRate, "owner_signature")
+                    showHtmlSignatureBillDialog = true
+                }
+            )
+        } else {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Añada un cliente para trabajar")
             }
         }
+    }
+
+    if (showDeleteConfirmationDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showDeleteConfirmationDialog = false
+                clientPendingDeletionId = null
+            },
+            title = { Text("Confirmar Eliminación") },
+            text = { Text("¿Estás seguro de que deseas eliminar a este cliente?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clientPendingDeletionId?.let { mainViewModel.removeClient(it) }
+                        showDeleteConfirmationDialog = false
+                        clientPendingDeletionId = null
+                    }
+                ) {
+                    Text("Eliminar", color = Color.Red)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirmationDialog = false
+                        clientPendingDeletionId = null
+                    }
+                ) {
+                    Text("Cancelar", color = Color.Black)
+                }
+            },
+            containerColor = Color.White
+        )
+    }
+
+    if (showHtmlSignatureBillDialog && clientForHtmlSignatureBill != null) {
+        HtmlBillDialog(
+            htmlContent = htmlBillContent,
+            client = clientForHtmlSignatureBill!!,
+            viewModel = mainViewModel,
+            exchangeRate = exchangeRate,
+            onDismiss = { showHtmlSignatureBillDialog = false }
+        )
+    }
+}
+
+@Composable
+fun HtmlBillDialog(
+    htmlContent: String,
+    client: ClientJob,
+    viewModel: MainViewModel,
+    exchangeRate: Double,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Launcher para guardar HTML
+    val saveHtmlLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/html")
+    ) { uri: Uri? ->
+        uri?.let {
+            scope.launch {
+                try {
+                    // Obtener la imagen como Base64 (ajusta el recurso según sea necesario)
+                    val imageBase64 = getImageAsBase64(context, R.drawable.owner_signature) // Asegúrate de que el nombre sea correcto
+                    // Estructurar el HTML
+                    val htmlToSave = """
+                        <html>
+                        <head>
+                            <title>Comprobante</title>
+                        </head>
+                        <body>
+                            <img src="data:image/png;base64,$imageBase64" />
+                            $htmlContent
+                        </body>
+                        </html>
+                    """
+                    saveHtmlToFile(context, it, htmlToSave)
+                } catch (e: Exception) {
+                    // Manejar error
+                }
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxHeight(0.9f).fillMaxWidth(0.95f),
+        title = {
+            Text(
+                text = "Comprobante con Firma",
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineSmall,
+                color = Color.Black,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                AndroidView(
+                    factory = { context ->
+                        WebView(context).apply {
+                            settings.apply {
+                                allowFileAccess = true
+                                javaScriptEnabled = false
+                                loadWithOverviewMode = true
+                                useWideViewPort = true
+                                builtInZoomControls = true
+                                displayZoomControls = false
+                                setSupportZoom(true)
+                                scrollBarStyle = android.view.View.SCROLLBARS_OUTSIDE_OVERLAY
+                            }
+                        }
+                    },
+                    update = { webView ->
+                        webView.loadDataWithBaseURL("file:///android_res/drawable/", htmlContent, "text/html", "UTF-8", null)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Button(
+                            onClick = {
+                                val shareableText = viewModel.generateShareableHtmlText(client, exchangeRate)
+                                val sendIntent = Intent().apply {
+                                    action = Intent.ACTION_SEND
+                                    putExtra(Intent.EXTRA_TEXT, shareableText)
+                                    type = "text/plain"
+                                }
+                                val shareIntent = Intent.createChooser(sendIntent, "Compartir Comprobante")
+                                context.startActivity(shareIntent)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "Enviar")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Enviar")
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Button(
+                            onClick = {
+                                val fileName = "Comprobante_${client.billId}.html"
+                                saveHtmlLauncher.launch(fileName)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = "Guardar")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Guardar")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Button(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(0.5f)
+                        ) {
+                            Text("Cerrar")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { },
+        containerColor = Color.White
+    )
+}
+
+// Función auxiliar para convertir imagen a Base64
+fun getImageAsBase64(context: Context, resourceId: Int): String {
+    val bitmap = BitmapFactory.decodeResource(context.resources, resourceId)
+    val byteArrayOutputStream = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.PNG, 100, byteArrayOutputStream)
+    val byteArray = byteArrayOutputStream.toByteArray()
+    return android.util.Base64.encodeToString(byteArray, android.util.Base64.DEFAULT)
+}
+
+// Función auxiliar para guardar HTML
+private fun saveHtmlToFile(context: Context, uri: Uri, htmlContent: String) {
+    try {
+        context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+            OutputStreamWriter(outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(htmlContent)
+            }
+        }
+    } catch (e: Exception) {
+        throw e
     }
 }
 
@@ -198,7 +453,8 @@ fun ClientCard(
     client: ClientJob,
     viewModel: MainViewModel,
     exchangeRate: Double,
-    textFieldColors: TextFieldColors
+    textFieldColors: TextFieldColors,
+    onShowHtmlBill: (ClientJob) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -236,7 +492,7 @@ fun ClientCard(
                 onExpandedChange = { expanded = !expanded }
             ) {
                 OutlinedTextField(
-                    value = client.selectedRim?.let { "${it.range} (${it.group})" } ?: "Seleccionar RIN",
+                    value = client.selectedRim?.let { "${it.range} (${it.group.toString()})" } ?: "Seleccionar RIN",
                     onValueChange = {},
                     readOnly = true,
                     label = { Text("Tipo de RIN") },
@@ -253,7 +509,7 @@ fun ClientCard(
                 ) {
                     PriceRepository.rimPrices.forEach { rim ->
                         DropdownMenuItem(
-                            text = { Text("${rim.range} (${rim.group})", color = Color.Black) },
+                            text = { Text("${rim.range} (${rim.group.toString()})", color = Color.Black) },
                             onClick = {
                                 viewModel.selectRim(client.id, rim)
                                 expanded = false
@@ -266,28 +522,27 @@ fun ClientCard(
             if (client.selectedRim != null) {
                 Spacer(modifier = Modifier.height(16.dp))
                 ServiceNumericInput(
-                    label = "Servicio de Patio (Desmonte  " +
-                            "y Monte de Ruedas)",
+                    label = "Servicio de Patio (Desmonte  y Monte de Ruedas)",
                     value = client.patioServiceWheels,
-                    onValueChange = { viewModel.updateServiceQuantity(client.id, ServiceType.Patio, it) },
+                    onValueChange = { viewModel.updateServiceQuantity(ServiceType.Patio, it) },
                     textFieldColors = textFieldColors
                 )
                 ServiceNumericInput(
                     label = "Desmonte y Monte de Neumático del RIN",
                     value = client.mountServiceWheels,
-                    onValueChange = { viewModel.updateServiceQuantity(client.id, ServiceType.Mount, it) },
+                    onValueChange = { viewModel.updateServiceQuantity(ServiceType.Mount, it) },
                     textFieldColors = textFieldColors
                 )
                 ServiceNumericInput(
                     label = "Balanceo",
                     value = client.balanceDiagnosisWheels,
-                    onValueChange = { viewModel.updateServiceQuantity(client.id, ServiceType.BalanceDiagnosis, it) },
+                    onValueChange = { viewModel.updateServiceQuantity(ServiceType.BalanceDiagnosis, it) },
                     textFieldColors = textFieldColors
                 )
                 ServiceNumericInput(
                     label = "Gramaje Total (gramos)",
                     value = client.grammage,
-                    onValueChange = { viewModel.updateServiceQuantity(client.id, ServiceType.Grammage, it) },
+                    onValueChange = { viewModel.updateServiceQuantity(ServiceType.Grammage, it) },
                     textFieldColors = textFieldColors
                 )
 
@@ -295,18 +550,17 @@ fun ClientCard(
                     ServiceNumericInput(
                         label = service.name,
                         value = client.fixedServiceQuantities[service.name] ?: 0,
-                        onValueChange = { viewModel.updateServiceQuantity(client.id, ServiceType.Fixed(service.name), it) },
+                        onValueChange = { viewModel.updateServiceQuantity(ServiceType.Fixed(service.name), it) },
                         textFieldColors = textFieldColors
                     )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // --- INICIO DE LA LÓGICA CORREGIDA PARA "VALOR AGREGADO" ---
-                var addedValueText by remember { mutableStateOf(client.addedValueCUP.toInt().toString()) }
+                // Added Value Input
+                var addedValueText by remember(client.id) { mutableStateOf(client.addedValueCUP.toInt().toString()) }
                 var isFocused by remember { mutableStateOf(false) }
 
-                // Sincroniza el texto local con el ViewModel solo cuando no está en foco.
                 LaunchedEffect(client.addedValueCUP) {
                     if (!isFocused) {
                         val valueAsInt = client.addedValueCUP.toInt()
@@ -321,16 +575,13 @@ fun ClientCard(
                 OutlinedTextField(
                     value = addedValueText,
                     onValueChange = { newText ->
-                        // Permite solo dígitos y un texto vacío
                         val filteredText = newText.filter { it.isDigit() }
-                        // Evita que el usuario escriba "05", lo convierte a "5"
                         addedValueText = if (filteredText.startsWith("0") && filteredText.length > 1) {
                             filteredText.substring(1)
                         } else {
                             filteredText
                         }
 
-                        // Actualiza el ViewModel con el valor numérico
                         val numericValue = addedValueText.toDoubleOrNull() ?: 0.0
                         viewModel.updateAddedValue(client.id, numericValue)
                     },
@@ -342,12 +593,10 @@ fun ClientCard(
                         .onFocusChanged { focusState ->
                             isFocused = focusState.isFocused
                             if (isFocused) {
-                                // Al entrar al campo, si es "0", lo limpia para escribir.
                                 if (addedValueText == "0") {
                                     addedValueText = ""
                                 }
                             } else {
-                                // Al salir del campo, si está vacío, lo pone en "0".
                                 if (addedValueText.isEmpty()) {
                                     addedValueText = "0"
                                     viewModel.updateAddedValue(client.id, 0.0)
@@ -357,7 +606,6 @@ fun ClientCard(
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     colors = textFieldColors
                 )
-                // --- FIN DE LA LÓGICA CORREGIDA ---
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -381,14 +629,24 @@ fun ClientCard(
             Button(
                 onClick = { showDetailsDialog = true },
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White)
             ) {
                 Icon(Icons.Filled.Description, contentDescription = "Icono Detalles de Pago")
                 Spacer(Modifier.width(8.dp))
-                Text("Mostrar Detalles de Pago")
+                Text("Comprobante de Pago")
             }
 
-            // Reemplaza la sección del AlertDialog (desde "if (showDetailsDialog)" hasta el cierre del AlertDialog)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            /*Button(
+                onClick = { onShowHtmlBill(client) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)
+            ) {
+                Icon(Icons.Filled.Share, contentDescription = "Icono Detalles con Firma")
+                Spacer(Modifier.width(8.dp))
+                Text("Mostrar Comprobante con Firma")
+            }*/
 
             if (showDetailsDialog) {
                 val billDetails = viewModel.generateBillDetails(client, exchangeRate)
@@ -432,7 +690,7 @@ fun ClientCard(
                                 modifier = Modifier.padding(vertical = 8.dp),
                                 color = Color.Gray
                             )
-                            // Efecto "Marca de Agua" / Sello de la marca
+
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -443,7 +701,7 @@ fun ClientCard(
                                     color = Color.Gray.copy(alpha = 0.8f)
                                 )
                                 Text(
-                                    text = "Vuelva pronto!",
+                                    text = "¡Vuelva pronto!",
                                     fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = Color.Black.copy(alpha = 0.7f)
@@ -452,16 +710,14 @@ fun ClientCard(
 
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            // Botones centrados
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
                                 TextButton(
                                     onClick = {
-                                        // Generamos un texto plano para compartir
-                                        val header = "               Ponchera Los Pérez\n              Comprobante de Pago\n\n"
-                                        val footer = "\n\nGracias por elegirnos y confiar en nuestros servicios\n                   Vuelva pronto!"
+                                        val header = "                   Ponchera Los Pérez\n                 Comprobante de Pago\n\n"
+                                        val footer = "\n\nGracias por elegirnos y confiar en nuestros servicios\n                      ¡Vuelva pronto!"
                                         val textToShare = header + billDetails + footer
 
                                         val sendIntent: Intent = Intent().apply {
@@ -486,13 +742,21 @@ fun ClientCard(
                             }
                         }
                     },
-                    confirmButton = { }, // Vacío porque los botones están en el text
+                    confirmButton = { },
                     containerColor = Color.White
                 )
 
                 if (showQrDialog) {
-                    val qrBitmap by remember(billDetails) {
-                        mutableStateOf(generateQrCodeBitmap(billDetails))
+                    val completeBillDetails = buildString {
+                        append("                  Ponchera Los Perez\n")
+                        append("                 Comprobante de Pago\n\n")
+                        append(billDetails)
+                        append("\n\nGracias por elegirnos y confiar en nuestros servicios\n")
+                        append("                        ¡Vuelva pronto!")
+                    }
+
+                    val qrBitmap by remember(completeBillDetails) {
+                        mutableStateOf(generateQrCodeBitmap(completeBillDetails))
                     }
 
                     AlertDialog(
@@ -605,5 +869,17 @@ fun generateQrCodeBitmap(text: String): Bitmap? {
     } catch (e: Exception) {
         e.printStackTrace()
         return null
+    }
+}
+
+private fun writeCsvToFile(context: Context, uri: Uri, csvData: String) {
+    try {
+        context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+            OutputStreamWriter(outputStream,Charsets.UTF_8).use { writer ->
+                writer.write(csvData)
+            }
+        }
+    } catch (e: Exception) {
+        throw e
     }
 }
